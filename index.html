@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dịch video bằng Gemini</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1f6;--card:#fff;--ink:#14213d;--mute:#5c6b86;--line:#d5dbe7;--acc:#2b4bff;--accInk:#fff;--ok:#0c7a4d;--err:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#10162a;--card:#182040;--ink:#e8ecf8;--mute:#9aa7c7;--line:#2c3760;--acc:#7b93ff;--accInk:#0b1230;--ok:#5fd4a0;--err:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Be Vietnam Pro",system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:28px 16px 60px}
+h1{font-size:1.7rem;margin:0 0 4px;letter-spacing:-.01em}
+.sub{color:var(--mute);margin:0 0 24px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+label{display:block;font-weight:500;margin:0 0 6px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:600px){.row{grid-template-columns:1fr}}
+input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.field{margin-bottom:14px}.hint{font-size:.85rem;color:var(--mute);margin-top:4px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button{flex:1;padding:9px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--acc);color:var(--accInk);border-color:var(--acc)}
+.go{width:100%;padding:13px;border:0;border-radius:10px;background:var(--acc);color:var(--accInk);font:700 1rem inherit;font-family:inherit;cursor:pointer}
+.go:disabled{opacity:.55;cursor:wait}
+.ghost{padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
+#status{margin:12px 0 0;min-height:1.5em;color:var(--mute)}#status.err{color:var(--err)}#status.ok{color:var(--ok)}
+video{width:100%;border-radius:10px;background:#000;max-height:420px}
+.seg{display:grid;grid-template-columns:64px 1fr;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.seg:first-child{border-top:0}
+.t{font-variant-numeric:tabular-nums;color:var(--acc);font-weight:500;cursor:pointer;background:none;border:0;padding:0;text-align:left;font-family:inherit;font-size:.95rem}
+.o{color:var(--mute);font-size:.9rem}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Dịch video bằng Gemini</h1>
+<p class="sub">Tải video lên hoặc dán link YouTube, nhận bản dịch có mốc thời gian và file phụ đề .srt.</p>
+
+<section>
+  <div class="field">
+    <label for="key">Gemini API key</label>
+    <input id="key" type="password" autocomplete="off" placeholder="AIza...">
+    <div class="hint">Lấy miễn phí tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Key chỉ lưu trong trình duyệt của bạn.</div>
+  </div>
+  <div class="row">
+    <div class="field"><label for="lang">Dịch sang</label>
+      <select id="lang">
+        <option>Tiếng Việt</option><option>English</option><option>日本語</option><option>한국어</option><option>中文 (简体)</option><option>Français</option><option>Deutsch</option><option>Español</option><option>Русский</option><option>ไทย</option>
+      </select></div>
+    <div class="field"><label for="model">Model</label><input id="model" value="gemini-2.5-flash"></div>
+  </div>
+</section>
+
+<section>
+  <div class="tabs" role="group" aria-label="Nguồn video">
+    <button id="tFile" aria-pressed="true">Tải file lên</button>
+    <button id="tYt" aria-pressed="false">Link YouTube</button>
+  </div>
+  <div id="pFile" class="field"><label for="file">Chọn video hoặc audio</label><input id="file" type="file" accept="video/*,audio/*"><div class="hint">File lớn hơn 20 MB sẽ được tải lên qua Gemini Files API (có thể mất vài phút).</div></div>
+  <div id="pYt" class="field" hidden><label for="yt">Link YouTube</label><input id="yt" placeholder="https://www.youtube.com/watch?v=..."><div class="hint">Chỉ video công khai.</div></div>
+  <button class="go" id="run">Dịch video</button>
+  <p id="status" role="status"></p>
+</section>
+
+<section id="out" hidden>
+  <video id="vid" controls playsinline hidden></video>
+  <div class="bar" style="margin-top:12px">
+    <button class="ghost" id="dlSrt">Tải .srt</button>
+    <button class="ghost" id="dlTxt">Tải .txt</button>
+    <button class="ghost" id="copy">Sao chép bản dịch</button>
+  </div>
+  <div id="list"></div>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const API="https://generativelanguage.googleapis.com";
+let mode="file",segs=[],vttUrl=null;
+
+try{$("key").value=localStorage.getItem("gkey")||""}catch(e){}
+$("key").addEventListener("change",()=>{try{localStorage.setItem("gkey",$("key").value.trim())}catch(e){}});
+
+function setMode(m){mode=m;$("tFile").setAttribute("aria-pressed",m==="file");$("tYt").setAttribute("aria-pressed",m==="yt");$("pFile").hidden=m!=="file";$("pYt").hidden=m!=="yt"}
+$("tFile").onclick=()=>setMode("file");$("tYt").onclick=()=>setMode("yt");
+
+function say(t,c=""){const s=$("status");s.textContent=t;s.className=c}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const b64=f=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(",")[1]);r.onerror=()=>rej(new Error("Không đọc được file"));r.readAsDataURL(f)});
+
+async function uploadFile(f,key){
+  const start=await fetch(`${API}/upload/v1beta/files?key=${key}`,{method:"POST",headers:{
+    "X-Goog-Upload-Protocol":"resumable","X-Goog-Upload-Command":"start",
+    "X-Goog-Upload-Header-Content-Length":f.size,"X-Goog-Upload-Header-Content-Type":f.type,
+    "Content-Type":"application/json"},body:JSON.stringify({file:{display_name:f.name}})});
+  if(!start.ok)throw new Error("Không bắt đầu được upload: "+await start.text());
+  const url=start.headers.get("x-goog-upload-url");
+  if(!url)throw new Error("Trình duyệt không đọc được upload URL (CORS). Thử file nhỏ hơn 20 MB hoặc dùng link YouTube.");
+  const up=await fetch(url,{method:"POST",headers:{"X-Goog-Upload-Offset":"0","X-Goog-Upload-Command":"upload, finalize"},body:f});
+  if(!up.ok)throw new Error("Upload lỗi: "+await up.text());
+  let file=(await up.json()).file;
+  while(file.state==="PROCESSING"){
+    say("Gemini đang xử lý video...");await sleep(3000);
+    file=await (await fetch(`${API}/v1beta/${file.name}?key=${key}`)).json();
+  }
+  if(file.state!=="ACTIVE")throw new Error("Gemini không xử lý được file này.");
+  return file;
+}
+
+function toSec(s){if(typeof s==="number")return s;const p=String(s).trim().split(":").map(Number);if(p.some(isNaN))return 0;return p.reduce((a,v)=>a*60+v,0)}
+const pad=(n,l=2)=>String(n).padStart(l,"0");
+function fmt(sec,sep){const ms=Math.round((sec%1)*1000),s=Math.floor(sec);return `${pad(Math.floor(s/3600))}:${pad(Math.floor(s/60)%60)}:${pad(s%60)}${sep}${pad(ms,3)}`}
+const mmss=sec=>`${pad(Math.floor(sec/60))}:${pad(Math.floor(sec)%60)}`;
+
+async function translate(){
+  const key=$("key").value.trim();
+  if(!key)return say("Nhập Gemini API key trước.","err");
+  try{localStorage.setItem("gkey",key)}catch(e){}
+  const lang=$("lang").value,model=$("model").value.trim()||"gemini-2.5-flash";
+  let part,f=null;
+  $("run").disabled=true;$("out").hidden=true;
+  try{
+    if(mode==="yt"){
+      const u=$("yt").value.trim();
+      if(!/youtu\.?be/.test(u))throw new Error("Dán link YouTube hợp lệ.");
+      part={fileData:{fileUri:u}};
+    }else{
+      f=$("file").files[0];
+      if(!f)throw new Error("Chọn một file video hoặc audio.");
+      if(f.size<=20*1024*1024){say("Đang đọc file...");part={inlineData:{mimeType:f.type||"video/mp4",data:await b64(f)}}}
+      else{say("Đang tải file lên Gemini...");const g=await uploadFile(f,key);part={fileData:{mimeType:g.mimeType,fileUri:g.uri}}}
+    }
+    say("Gemini đang nghe và dịch... (video dài có thể mất vài phút)");
+    const prompt=`Transcribe the speech in this video and translate it into ${lang}. Split into subtitle-sized segments (1-2 sentences, under 8 seconds each). For each segment give start and end as mm:ss, the original text, and the translation in ${lang}. Skip music and silence. Return only JSON.`;
+    const body={contents:[{parts:[part,{text:prompt}]}],generationConfig:{responseMimeType:"application/json",
+      responseSchema:{type:"ARRAY",items:{type:"OBJECT",properties:{start:{type:"STRING"},end:{type:"STRING"},original:{type:"STRING"},translation:{type:"STRING"}},required:["start","end","translation"]}}}};
+    const r=await fetch(`${API}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${key}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const j=await r.json();
+    if(!r.ok)throw new Error(j.error?.message||"Lỗi API "+r.status);
+    const txt=j.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("")||"";
+    segs=JSON.parse(txt.replace(/```json|```/g,"").trim()).map(s=>({a:toSec(s.start),b:toSec(s.end),o:s.original||"",t:s.translation||""}));
+    if(!segs.length)throw new Error("Không nhận được lời thoại nào.");
+    render(f);say("Xong.","ok");
+  }catch(e){say(e.message,"err")}
+  finally{$("run").disabled=false}
+}
+
+function render(f){
+  $("out").hidden=false;
+  const v=$("vid");
+  [...v.querySelectorAll("track")].forEach(t=>t.remove());
+  if(f){
+    v.src=URL.createObjectURL(f);v.hidden=false;
+    if(vttUrl)URL.revokeObjectURL(vttUrl);
+    vttUrl=URL.createObjectURL(new Blob(["WEBVTT\n\n"+segs.map(s=>`${fmt(s.a,".")} --> ${fmt(s.b,".")}\n${s.t}\n`).join("\n")],{type:"text/vtt"}));
+    const tr=document.createElement("track");tr.kind="subtitles";tr.label=$("lang").value;tr.src=vttUrl;tr.default=true;v.appendChild(tr);
+  }else{v.hidden=true;v.removeAttribute("src")}
+  const L=$("list");L.textContent="";
+  segs.forEach(s=>{
+    const d=document.createElement("div");d.className="seg";
+    const b=document.createElement("button");b.className="t";b.textContent=mmss(s.a);
+    b.onclick=()=>{if(!v.hidden){v.currentTime=s.a;v.play()}};
+    const w=document.createElement("div");
+    const t=document.createElement("div");t.textContent=s.t;
+    const o=document.createElement("div");o.className="o";o.textContent=s.o;
+    w.append(t,o);d.append(b,w);L.append(d);
+  });
+}
+
+function save(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+$("dlSrt").onclick=()=>save("phude.srt",segs.map((s,i)=>`${i+1}\n${fmt(s.a,",")} --> ${fmt(s.b,",")}\n${s.t}\n`).join("\n"),"text/plain");
+$("dlTxt").onclick=()=>save("ban-dich.txt",segs.map(s=>`[${mmss(s.a)}] ${s.t}`).join("\n"),"text/plain");
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText(segs.map(s=>s.t).join("\n"));say("Đã sao chép.","ok")}catch(e){say("Không sao chép được.","err")}};
+$("run").onclick=translate;
+</script>
+</body>
+</html>
