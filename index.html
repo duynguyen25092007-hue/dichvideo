@@ -78,7 +78,8 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
     <video id="vid" controls playsinline></video>
     <canvas id="ov"></canvas>
   </div>
-  <label style="margin-top:12px;font-weight:400"><input type="checkbox" id="spch" checked>Chèn phụ đề dịch lên video</label>
+  <div id="cap" aria-live="off" style="text-align:center;font-weight:500;min-height:3em;margin-top:10px"></div>
+  <label style="margin-top:4px;font-weight:400"><input type="checkbox" id="spch" checked>Chèn phụ đề dịch lên video</label>
   <div class="bar">
     <button class="ghost" id="exp">Xuất video đã dịch</button>
     <button class="ghost" id="dlSrt">Tải .srt</button>
@@ -160,7 +161,7 @@ async function translate(){
       if(f.size<=20*1024*1024){say("Đang đọc file...");part={inlineData:{mimeType:f.type||"video/mp4",data:await b64(f)}}}
       else{say("Đang tải file lên Gemini...");const g=await uploadFile(f,key);part={fileData:{mimeType:g.mimeType,fileUri:g.uri}}}
     }
-    say("Gemini đang nghe, đọc chữ và dịch... (video dài có thể mất vài phút)");
+    say("Gemini đang nghe và dịch... (video dài có thể mất vài phút)");
     const prompt=`Transcribe the speech in this video and translate it into ${lang}. Split into subtitle-sized segments (1-2 sentences, under 8 seconds each). For each segment give start and end as mm:ss, the original text, and the translation in ${lang}. Skip music and silence. Return only JSON.`;
     const body={contents:[{parts:[part,{text:prompt}]}],generationConfig:{responseMimeType:"application/json",
       responseSchema:{type:"ARRAY",items:{type:"OBJECT",properties:{start:{type:"STRING"},end:{type:"STRING"},original:{type:"STRING"},translation:{type:"STRING"}},required:["start","end","translation"]}}}};
@@ -168,7 +169,8 @@ async function translate(){
     const j=await r.json();
     if(!r.ok)throw new Error(j.error?.message||"Lỗi API "+r.status);
     const txt=j.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("")||"";
-    segs=JSON.parse(txt.replace(/```json|```/g,"").trim()).map(s=>({k:"speech",a:toSec(s.start),b:toSec(s.end),o:s.original||"",t:s.translation||"",box:null})).filter(s=>s.t);
+    segs=JSON.parse(txt.replace(/```json|```/g,"").trim()).map(s=>({k:"speech",a:toSec(s.start),b:toSec(s.end),o:s.original||"",t:s.translation||"",box:null})).filter(s=>s.t).sort((x,y)=>x.a-y.a);
+    segs.forEach((s,i)=>{const nx=segs[i+1];if(s.b<s.a+1.5)s.b=nx?Math.min(nx.a,s.a+3):s.a+3});
     if(!segs.length)throw new Error("Không nhận được chữ hay lời thoại nào.");
     render(f);
     say(`Xong: ${segs.length} câu thoại.`,"ok");
@@ -186,7 +188,7 @@ function wrapLines(ctx,text,maxW){
 }
 function layout(ctx,s,W,H){
   const key=W+"x"+H;if(s.c&&s.c.key===key)return s.c;
-  const bx=s.box||[835,60,955,940];
+  const bx=s.box||[800,60,920,940];
   let x=bx[1]/1000*W,y=bx[0]/1000*H,w=(bx[3]-bx[1])/1000*W,h=(bx[2]-bx[0])/1000*H;
   x=Math.max(0,x-w*.03);w=Math.min(W-x,w*1.06);
   const pad=Math.max(4,h*.1);let fs=Math.min(H*.06,h),L=[];
@@ -219,8 +221,12 @@ function sizeWrap(){
 }
 addEventListener("resize",sizeWrap);
 (function loop(){
-  const c=$("ov");
-  if(c.width&&segs.length){const x=c.getContext("2d");x.clearRect(0,0,c.width,c.height);drawOverlay(x,c.width,c.height,$("vid").currentTime)}
+  try{
+    const v=$("vid"),c=$("ov"),t=v.currentTime;
+    if(c.width&&segs.length){const x=c.getContext("2d");x.clearRect(0,0,c.width,c.height);drawOverlay(x,c.width,c.height,t)}
+    const a=segs.find(x=>t>=x.a-.05&&t<=x.b+.15);
+    $("cap").textContent=a?a.t:"";
+  }catch(e){}
   requestAnimationFrame(loop);
 })();
 
