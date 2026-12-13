@@ -45,7 +45,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 <body>
 <main>
 <h1>Dịch video bằng Gemini</h1>
-<p class="sub">Dịch lời thoại và toàn bộ chữ xuất hiện trong video, thay thẳng lên phụ đề gốc, rồi xuất video mới.</p>
+<p class="sub">Dịch lời thoại trong video, chèn phụ đề lên video và xuất video mới.</p>
 
 <section>
   <div class="field">
@@ -58,8 +58,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
       <select id="lang">
         <option>Tiếng Việt</option><option>English</option><option>日本語</option><option>한국어</option><option>中文 (简体)</option><option>Français</option><option>Deutsch</option><option>Español</option><option>Русский</option><option>ไทย</option>
       </select></div>
-    <div class="field"><label for="model">Model</label><input id="model" value="gemini-3.5-flash-lite">
-      <div class="hint">Nếu khung chữ bị lệch, thử model mạnh hơn.</div></div>
+    <div class="field"><label for="model">Model</label><input id="model" value="gemini-3.5-flash-lite"></div>
   </div>
 </section>
 
@@ -79,7 +78,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
     <video id="vid" controls playsinline></video>
     <canvas id="ov"></canvas>
   </div>
-  <label style="margin-top:12px;font-weight:400"><input type="checkbox" id="spch" checked>Chèn lời thoại làm phụ đề (khi video chưa có phụ đề ở đáy)</label>
+  <label style="margin-top:12px;font-weight:400"><input type="checkbox" id="spch" checked>Chèn phụ đề dịch lên video</label>
   <div class="bar">
     <button class="ghost" id="exp">Xuất video đã dịch</button>
     <button class="ghost" id="dlSrt">Tải .srt</button>
@@ -162,26 +161,17 @@ async function translate(){
       else{say("Đang tải file lên Gemini...");const g=await uploadFile(f,key);part={fileData:{mimeType:g.mimeType,fileUri:g.uri}}}
     }
     say("Gemini đang nghe, đọc chữ và dịch... (video dài có thể mất vài phút)");
-    const prompt=`Translate everything in this video into ${lang}. Return one JSON array with two kinds of items.
-1) kind="speech": spoken dialogue, split into subtitle-sized segments (under 8 seconds each).
-2) kind="text": EVERY piece of text visible on screen (burned-in subtitles, captions, titles, signs, labels, UI text). Merge the lines of one subtitle or caption into a single item. Skip text that is already in ${lang}, and skip tiny logos or watermarks.
-For each item give: start and end as mm:ss (use one decimal when possible), original text, translation in ${lang}. For kind="text" also give box = [ymin, xmin, ymax, xmax], normalized to 0-1000, tightly around the original text. Do not invent text. Skip music and silence.`;
+    const prompt=`Transcribe the speech in this video and translate it into ${lang}. Split into subtitle-sized segments (1-2 sentences, under 8 seconds each). For each segment give start and end as mm:ss, the original text, and the translation in ${lang}. Skip music and silence. Return only JSON.`;
     const body={contents:[{parts:[part,{text:prompt}]}],generationConfig:{responseMimeType:"application/json",
-      responseSchema:{type:"ARRAY",items:{type:"OBJECT",properties:{
-        kind:{type:"STRING",enum:["speech","text"]},start:{type:"STRING"},end:{type:"STRING"},
-        original:{type:"STRING"},translation:{type:"STRING"},box:{type:"ARRAY",items:{type:"NUMBER"}}},
-        required:["kind","start","end","translation"]}}}};
+      responseSchema:{type:"ARRAY",items:{type:"OBJECT",properties:{start:{type:"STRING"},end:{type:"STRING"},original:{type:"STRING"},translation:{type:"STRING"}},required:["start","end","translation"]}}}};
     const r=await fetch(`${API}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${key}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const j=await r.json();
     if(!r.ok)throw new Error(j.error?.message||"Lỗi API "+r.status);
     const txt=j.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("")||"";
-    segs=JSON.parse(txt.replace(/```json|```/g,"").trim()).map(s=>({
-      k:s.kind==="text"?"text":"speech",a:toSec(s.start),b:toSec(s.end),o:s.original||"",t:s.translation||"",
-      box:s.kind==="text"?cleanBox(s.box):null})).filter(s=>s.t).sort((x,y)=>x.a-y.a);
+    segs=JSON.parse(txt.replace(/```json|```/g,"").trim()).map(s=>({k:"speech",a:toSec(s.start),b:toSec(s.end),o:s.original||"",t:s.translation||"",box:null})).filter(s=>s.t);
     if(!segs.length)throw new Error("Không nhận được chữ hay lời thoại nào.");
     render(f);
-    const n=segs.filter(s=>s.k==="text").length;
-    say(`Xong: ${segs.length-n} câu thoại, ${n} đoạn chữ trên video.`,"ok");
+    say(`Xong: ${segs.length} câu thoại.`,"ok");
   }catch(e){say(e.message,"err")}
   finally{$("run").disabled=false}
 }
