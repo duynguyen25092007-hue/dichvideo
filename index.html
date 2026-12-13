@@ -86,7 +86,13 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
     <button class="ghost" id="dlTxt">Tải .txt</button>
     <button class="ghost" id="copy">Sao chép</button>
   </div>
-  <div class="hint" id="expHint" hidden style="margin-bottom:8px">Xuất video chạy theo thời gian thực: video dài bao lâu thì xuất bấy lâu. Giữ màn hình sáng và đừng chuyển tab.</div>
+  <div id="expBox" hidden style="margin-bottom:8px">
+    <div class="row">
+      <div class="field"><label for="fmt">Định dạng xuất</label><select id="fmt"><option value="auto">Tự động</option><option value="webm">WebM</option><option value="mp4">MP4</option></select></div>
+      <div class="field"><label for="aud">Âm thanh</label><select id="aud"><option value="keep">Giữ âm thanh</option><option value="none">Không âm thanh</option></select></div>
+    </div>
+    <div class="hint">Xuất video chạy theo thời gian thực: video dài bao lâu thì xuất bấy lâu. Giữ màn hình sáng và đừng chuyển tab.</div>
+  </div>
   <div id="list"></div>
 </section>
 </main>
@@ -231,7 +237,7 @@ addEventListener("resize",sizeWrap);
 function render(f){
   curFile=f;$("out").hidden=false;
   const v=$("vid");vw=vh=0;
-  $("wrap").hidden=!f;$("exp").hidden=!f;$("expHint").hidden=!f;
+  $("wrap").hidden=!f;$("exp").hidden=!f;$("expBox").hidden=!f;
   if(f){
     v.onloadedmetadata=()=>{
       if(v.videoWidth){vw=v.videoWidth;vh=v.videoHeight}else{vw=640;vh=360}
@@ -257,25 +263,34 @@ function render(f){
 async function exportVideo(){
   if(!curFile)return;
   const btn=$("exp");btn.disabled=true;
-  let ac=null,url=null;
+  let ac=null,url=null,chkUrl=null;
   try{
     if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream)throw new Error("Trình duyệt này không hỗ trợ xuất video. Thử Chrome hoặc Safari bản mới.");
     const ev=document.createElement("video");ev.playsInline=true;ev.preload="auto";
     url=URL.createObjectURL(curFile);ev.src=url;
     await new Promise((r,j)=>{ev.onloadedmetadata=r;ev.onerror=()=>j(new Error("Không mở được video"))});
+    const srcDur=ev.duration,keep=$("aud").value==="keep";
+    if(!keep)ev.muted=true;
     const sc=Math.min(1,1280/Math.max(ev.videoWidth,ev.videoHeight));
     const W=Math.round(ev.videoWidth*sc)&~1,H=Math.round(ev.videoHeight*sc)&~1;
     const cv=document.createElement("canvas");cv.width=W;cv.height=H;const cx=cv.getContext("2d");
     const stream=cv.captureStream(30);
-    ac=new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
-    const dst=ac.createMediaStreamDestination();ac.createMediaElementSource(ev).connect(dst);
-    dst.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
-    const mt=["video/mp4;codecs=avc1,mp4a.40.2","video/mp4","video/webm;codecs=vp9,opus","video/webm"].find(t=>MediaRecorder.isTypeSupported(t))||"";
+    const mp4=["video/mp4;codecs=avc1,mp4a.40.2","video/mp4"],webm=["video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"];
+    const fm=$("fmt").value,list=fm==="mp4"?mp4:fm==="webm"?webm:[...mp4,...webm];
+    const mt=list.find(t=>MediaRecorder.isTypeSupported(t))||"";
+    if(!mt&&fm!=="auto")throw new Error("Trình duyệt không hỗ trợ định dạng này, chọn định dạng khác.");
+    const cap=ev.captureStream||ev.mozCaptureStream;
+    if(keep&&!cap){
+      ac=new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
+      const dst=ac.createMediaStreamDestination();ac.createMediaElementSource(ev).connect(dst);
+      dst.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+    }
+    try{await ev.play()}catch(e){throw new Error("Trình duyệt chặn phát video. Bấm Xuất video thêm lần nữa.")}
+    if(keep&&cap)cap.call(ev).getAudioTracks().forEach(t=>stream.addTrack(t));
     const rec=new MediaRecorder(stream,mt?{mimeType:mt,videoBitsPerSecond:5e6}:{});
     const chunks=[];rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
     const stopped=new Promise(r=>rec.onstop=r);
-    rec.start(500);
-    try{await ev.play()}catch(e){rec.stop();throw new Error("Trình duyệt chặn phát video. Bấm Xuất video thêm lần nữa.")}
+    rec.start();
     let fin=false;
     ev.onended=()=>{fin=true;setTimeout(()=>rec.stop(),300)};
     (function draw(){
@@ -285,10 +300,15 @@ async function exportVideo(){
     })();
     await stopped;
     const type=(rec.mimeType||mt||"video/webm").split(";")[0];
-    save("video-da-dich."+(type.includes("mp4")?"mp4":"webm"),new Blob(chunks,{type}),type);
+    const blob=new Blob(chunks,{type});
+    say("Đang kiểm tra file...");
+    const chk=document.createElement("video");chkUrl=URL.createObjectURL(blob);chk.preload="metadata";chk.src=chkUrl;
+    const d=await new Promise(r=>{chk.onloadedmetadata=()=>r(chk.duration);chk.onerror=()=>r(NaN);setTimeout(()=>r(NaN),8000)});
+    if(isFinite(d)&&d>srcDur*2+5)throw new Error("File xuất ra bị sai thời lượng nên mình không lưu. Đổi Định dạng xuất sang WebM, hoặc Âm thanh sang Không âm thanh, rồi xuất lại.");
+    save("video-da-dich."+(type.includes("mp4")?"mp4":"webm"),blob,type);
     say("Đã xuất xong, kiểm tra file tải về.","ok");
   }catch(e){say(e.message,"err")}
-  finally{btn.disabled=false;if(ac)ac.close();if(url)URL.revokeObjectURL(url)}
+  finally{btn.disabled=false;if(ac)ac.close();if(url)URL.revokeObjectURL(url);if(chkUrl)URL.revokeObjectURL(chkUrl)}
 }
 
 function save(name,data,type){const a=document.createElement("a");a.href=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
