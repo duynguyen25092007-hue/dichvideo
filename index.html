@@ -38,6 +38,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 .t{font-variant-numeric:tabular-nums;color:var(--acc);font-weight:500;cursor:pointer;background:none;border:0;padding:0;text-align:left;font-family:inherit;font-size:.95rem;align-self:start}
 .o{color:var(--mute);font-size:.9rem}
 .badge{display:inline-block;font-size:.72rem;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mute);margin-right:6px;vertical-align:1px}
+.vrow{display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:12px}.vrow .n{grid-column:1/-1;font-weight:500}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 10px}
 [hidden]{display:none!important}
 </style>
@@ -69,7 +70,8 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
   </div>
   <div id="pFile" class="field"><label for="file">Chọn video hoặc audio</label><input id="file" type="file" accept="video/*,audio/*"><div class="hint">File lớn hơn 20 MB sẽ được tải lên qua Gemini Files API (có thể mất vài phút).</div></div>
   <div id="pYt" class="field" hidden><label for="yt">Link YouTube</label><input id="yt" placeholder="https://www.youtube.com/watch?v=..."><div class="hint">Chỉ video công khai. Link YouTube chỉ ra bản dịch, không xuất được video.</div></div>
-  <button class="go" id="run">Dịch video</button>
+  <label style="font-weight:400"><input type="checkbox" id="diar" checked>Nhận diện nhiều nhân vật (để lồng tiếng giọng khác nhau)</label>
+  <button class="go" id="run" style="margin-top:12px">Dịch video</button>
   <p id="status" role="status"></p>
 </section>
 
@@ -92,6 +94,21 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
       <div class="field"><label for="aud">Âm thanh</label><select id="aud"><option value="keep">Giữ âm thanh</option><option value="none">Không âm thanh</option></select></div>
     </div>
     <div class="hint">Xuất video chạy theo thời gian thực: video dài bao lâu thì xuất bấy lâu. Giữ màn hình sáng và đừng chuyển tab.</div>
+  </div>
+  <div id="dubBox" hidden style="border-top:1px solid var(--line);margin:6px 0 14px;padding-top:14px">
+    <h2 style="font-size:1.1rem;margin:0 0 10px">Lồng tiếng</h2>
+    <div id="voices"></div>
+    <div class="row">
+      <div class="field"><label for="ttsModel">Model giọng đọc</label><input id="ttsModel" value="gemini-3.8-flash-tts"></div>
+      <div class="field"><label for="bg">Âm thanh gốc</label><select id="bg"><option value="0">Tắt hẳn</option><option value="0.15" selected>Nhỏ</option><option value="0.35">Vừa</option></select></div>
+    </div>
+    <button class="go" id="dub">Tạo lồng tiếng</button>
+    <div class="hint">Mỗi câu thoại gọi API đọc một lần, gói miễn phí có giới hạn tốc độ nên video dài sẽ chậm. Câu nào đã đọc được lưu lại, bấm tạo lại không đọc lại từ đầu.</div>
+    <div id="dubDone" hidden style="margin-top:10px">
+      <label style="font-weight:400"><input type="checkbox" id="useDub" checked>Nghe bản lồng tiếng trên video</label>
+      <div class="bar"><button class="ghost" id="dlWav">Tải âm thanh lồng tiếng (.wav)</button></div>
+      <div class="hint">Muốn xuất video có tiếng lồng, chọn Âm thanh = Giọng lồng tiếng ở phần xuất video.</div>
+    </div>
   </div>
   <div id="list"></div>
 </section>
@@ -162,15 +179,17 @@ async function translate(){
       else{say("Đang tải file lên Gemini...");const g=await uploadFile(f,key);part={fileData:{mimeType:g.mimeType,fileUri:g.uri}}}
     }
     say("Gemini đang nghe và dịch... (video dài có thể mất vài phút)");
-    const prompt=`Transcribe the speech in this video and translate it into ${lang}. Split into subtitle-sized segments (1-2 sentences, under 8 seconds each). For each segment give start and end as mm:ss, the original text, and the translation in ${lang}. Skip music and silence. Return only JSON.`;
+    const diar=$("diar").checked;
+    const prompt=`Transcribe the speech in this video and translate it into ${lang}. Split into subtitle-sized segments (1-2 sentences, under 8 seconds each). For each segment give start and end as mm:ss, the original text, and the translation in ${lang}. Skip music and silence.${diar?" Also identify who is speaking: give each distinct speaker a consistent label in 'speaker' (Speaker 1, Speaker 2, ...) and the speaker's 'gender' ('male' or 'female', judged from the voice).":""} Return only JSON.`;
     const body={contents:[{parts:[part,{text:prompt}]}],generationConfig:{responseMimeType:"application/json",
-      responseSchema:{type:"ARRAY",items:{type:"OBJECT",properties:{start:{type:"STRING"},end:{type:"STRING"},original:{type:"STRING"},translation:{type:"STRING"}},required:["start","end","translation"]}}}};
+      responseSchema:{type:"ARRAY",items:{type:"OBJECT",properties:Object.assign({start:{type:"STRING"},end:{type:"STRING"},original:{type:"STRING"},translation:{type:"STRING"}},diar?{speaker:{type:"STRING"},gender:{type:"STRING"}}:{}),required:["start","end","translation"]}}}};
     const r=await fetch(`${API}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${key}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const j=await r.json();
     if(!r.ok)throw new Error(j.error?.message||"Lỗi API "+r.status);
     const txt=j.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("")||"";
-    segs=JSON.parse(txt.replace(/```json|```/g,"").trim()).map(s=>({k:"speech",a:toSec(s.start),b:toSec(s.end),o:s.original||"",t:s.translation||"",box:null})).filter(s=>s.t).sort((x,y)=>x.a-y.a);
+    segs=JSON.parse(txt.replace(/```json|```/g,"").trim()).map(s=>({k:"speech",a:toSec(s.start),b:toSec(s.end),o:s.original||"",t:s.translation||"",box:null,sp:diar?String(s.speaker||"1").trim():"",gd:/^f/i.test(s.gender||"")?"f":"m"})).filter(s=>s.t).sort((x,y)=>x.a-y.a);
     segs.forEach((s,i)=>{const nx=segs[i+1];if(s.b<s.a+1.5)s.b=nx?Math.min(nx.a,s.a+3):s.a+3});
+    {const nm=new Map();segs.forEach(s=>{if(!diar)s.sp="Nhân vật 1";else{if(!nm.has(s.sp))nm.set(s.sp,"Nhân vật "+(nm.size+1));s.sp=nm.get(s.sp)}})}
     if(!segs.length)throw new Error("Không nhận được chữ hay lời thoại nào.");
     render(f);
     say(`Xong: ${segs.length} câu thoại.`,"ok");
@@ -248,11 +267,12 @@ function render(f){
     b.onclick=()=>{if(f){v.currentTime=s.a;v.play()}};
     const w=document.createElement("div");
     const t=document.createElement("div");
-    const bd=document.createElement("span");bd.className="badge";bd.textContent=s.k==="text"?"Chữ trên video":"Lời thoại";
+    const bd=document.createElement("span");bd.className="badge";bd.textContent=s.k==="text"?"Chữ trên video":(s.sp||"Lời thoại");
     t.append(bd,document.createTextNode(s.t));
     const o=document.createElement("div");o.className="o";o.textContent=s.o;
     w.append(t,o);d.append(b,w);L.append(d);
   });
+  buildVoices();
 }
 
 /* ---------- xuất video đã dịch ---------- */
@@ -265,8 +285,8 @@ async function exportVideo(){
     const ev=document.createElement("video");ev.playsInline=true;ev.preload="auto";
     url=URL.createObjectURL(curFile);ev.src=url;
     await new Promise((r,j)=>{ev.onloadedmetadata=r;ev.onerror=()=>j(new Error("Không mở được video"))});
-    const srcDur=ev.duration,keep=$("aud").value==="keep";
-    if(!keep)ev.muted=true;
+    const srcDur=ev.duration,am=$("aud").value,dubMode=am==="dub"&&!!dubBuf,keep=am!=="none";
+    if(!keep||dubMode)ev.muted=true;
     const sc=Math.min(1,1280/Math.max(ev.videoWidth,ev.videoHeight));
     const W=Math.round(ev.videoWidth*sc)&~1,H=Math.round(ev.videoHeight*sc)&~1;
     const cv=document.createElement("canvas");cv.width=W;cv.height=H;const cx=cv.getContext("2d");
@@ -276,13 +296,16 @@ async function exportVideo(){
     const mt=list.find(t=>MediaRecorder.isTypeSupported(t))||"";
     if(!mt&&fm!=="auto")throw new Error("Trình duyệt không hỗ trợ định dạng này, chọn định dạng khác.");
     const cap=ev.captureStream||ev.mozCaptureStream;
-    if(keep&&!cap){
+    let bs=null;
+    if(dubMode||(keep&&!cap)){
       ac=new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
-      const dst=ac.createMediaStreamDestination();ac.createMediaElementSource(ev).connect(dst);
+      const dst=ac.createMediaStreamDestination();
+      if(dubMode){bs=ac.createBufferSource();bs.buffer=dubBuf;bs.connect(dst)}else ac.createMediaElementSource(ev).connect(dst);
       dst.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
     }
     try{await ev.play()}catch(e){throw new Error("Trình duyệt chặn phát video. Bấm Xuất video thêm lần nữa.")}
-    if(keep&&cap)cap.call(ev).getAudioTracks().forEach(t=>stream.addTrack(t));
+    if(bs)bs.start();
+    if(keep&&cap&&!dubMode)cap.call(ev).getAudioTracks().forEach(t=>stream.addTrack(t));
     const rec=new MediaRecorder(stream,mt?{mimeType:mt,videoBitsPerSecond:5e6}:{});
     const chunks=[];rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
     const stopped=new Promise(r=>rec.onstop=r);
@@ -312,6 +335,128 @@ const subs=()=>{const s=segs.filter(x=>x.k==="speech");return s.length?s:segs};
 $("dlSrt").onclick=()=>save("phude.srt",subs().map((s,i)=>`${i+1}\n${fmt(s.a,",")} --> ${fmt(s.b,",")}\n${s.t}\n`).join("\n"),"text/plain");
 $("dlTxt").onclick=()=>save("ban-dich.txt",segs.map(s=>`[${mmss(s.a)}] ${s.t}`).join("\n"),"text/plain");
 $("copy").onclick=async()=>{try{await navigator.clipboard.writeText(segs.map(s=>s.t).join("\n"));say("Đã sao chép.","ok")}catch(e){say("Không sao chép được.","err")}};
+
+/* ---------- lồng tiếng nhiều nhân vật ---------- */
+const VOICES=[["Zephyr","Bright","f"],["Kore","Firm","f"],["Leda","Youthful","f"],["Aoede","Breezy","f"],["Callirrhoe","Easy-going","f"],["Autonoe","Bright","f"],["Despina","Smooth","f"],["Erinome","Clear","f"],["Laomedeia","Upbeat","f"],["Achernar","Soft","f"],["Gacrux","Mature","f"],["Pulcherrima","Forward","f"],["Vindemiatrix","Gentle","f"],["Sulafat","Warm","f"],
+["Puck","Upbeat","m"],["Charon","Informative","m"],["Fenrir","Excitable","m"],["Orus","Firm","m"],["Enceladus","Breathy","m"],["Iapetus","Clear","m"],["Umbriel","Easy-going","m"],["Algieba","Smooth","m"],["Algenib","Gravelly","m"],["Rasalgethi","Informative","m"],["Alnilam","Firm","m"],["Schedar","Even","m"],["Achird","Friendly","m"],["Zubenelgenubi","Casual","m"],["Sadachbia","Lively","m"],["Sadaltager","Knowledgeable","m"]];
+const VID=$("vid"),da=new Audio(),SILENT="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+let voiceOf={},dubBuf=null,dubUrl=null,AC=null,ttsCache=new Map();
+const getAC=()=>AC||(AC=new (window.AudioContext||window.webkitAudioContext)());
+
+function buildVoices(){
+  const box=$("voices");box.textContent="";voiceOf={};dubBuf=null;
+  $("dubDone").hidden=true;
+  const ao=$("aud").querySelector('option[value=dub]');if(ao){if($("aud").value==="dub")$("aud").value="keep";ao.remove()}
+  da.pause();VID.muted=false;
+  const sps=[...new Set(segs.map(s=>s.sp))],used={f:0,m:0};
+  $("dubBox").hidden=!sps.length;
+  sps.forEach(sp=>{
+    const first=segs.find(s=>s.sp===sp),g=first.gd,pool=VOICES.filter(x=>x[2]===g);
+    voiceOf[sp]=pool[used[g]++%pool.length][0];
+    const row=document.createElement("div");row.className="vrow";
+    const n=document.createElement("div");n.className="n";n.textContent=sp+" ("+(g==="f"?"nữ":"nam")+")";
+    const ex=document.createElement("span");ex.className="o";ex.textContent=" · "+first.t.slice(0,50);n.append(ex);
+    const sel=document.createElement("select");
+    [["f","Giọng nữ"],["m","Giọng nam"]].forEach(([k,lab])=>{
+      const og=document.createElement("optgroup");og.label=lab;
+      VOICES.filter(x=>x[2]===k).forEach(x=>{const o=document.createElement("option");o.value=x[0];o.textContent=x[0]+" – "+x[1];og.append(o)});
+      sel.append(og)});
+    sel.value=voiceOf[sp];sel.onchange=()=>{voiceOf[sp]=sel.value};
+    const pb=document.createElement("button");pb.className="ghost";pb.textContent="Nghe thử";pb.onclick=()=>preview(sp,pb);
+    row.append(n,sel,pb);box.append(row);
+  });
+}
+
+async function toBuffer(d){
+  const bin=atob(d.data),n=bin.length,u=new Uint8Array(n);for(let i=0;i<n;i++)u[i]=bin.charCodeAt(i);
+  const ac=getAC();
+  if(u[0]===82&&u[1]===73&&u[2]===70&&u[3]===70)return await ac.decodeAudioData(u.buffer.slice(0));
+  const m=/rate=(\d+)/.exec(d.mimeType||""),sr=m?+m[1]:24000,len=n>>1,dv=new DataView(u.buffer);
+  const b=ac.createBuffer(1,len,sr),ch=b.getChannelData(0);
+  for(let i=0;i<len;i++)ch[i]=dv.getInt16(i*2,true)/32768;
+  return b;
+}
+async function tts(text,voice){
+  const k=voice+"|"+text;if(ttsCache.has(k))return ttsCache.get(k);
+  const key=$("key").value.trim(),model=$("ttsModel").value.trim()||"gemini-3.8-flash-tts";
+  const body=JSON.stringify({contents:[{role:"user",parts:[{text}]}],generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}}});
+  for(let i=0;i<5;i++){
+    const r=await fetch(`${API}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${key}`,{method:"POST",headers:{"Content-Type":"application/json"},body});
+    const j=await r.json();
+    if(r.status===429||r.status===503){await sleep(5000*(i+1));continue}
+    if(!r.ok)throw new Error(j.error?.message||"Lỗi giọng đọc "+r.status);
+    const p=j.candidates?.[0]?.content?.parts?.find(x=>x.inlineData);
+    if(!p)throw new Error("Model giọng đọc không trả về âm thanh.");
+    const buf=await toBuffer(p.inlineData);ttsCache.set(k,buf);return buf;
+  }
+  throw new Error("Bị giới hạn tốc độ. Đợi một lúc rồi bấm Tạo lồng tiếng lại, phần đã đọc xong được giữ lại.");
+}
+async function preview(sp,btn){
+  if(!$("key").value.trim())return say("Nhập Gemini API key trước.","err");
+  btn.disabled=true;
+  try{
+    const s=segs.find(x=>x.sp===sp),ac=getAC();await ac.resume();
+    const b=await tts(s.t,voiceOf[sp]),so=ac.createBufferSource();so.buffer=b;so.connect(ac.destination);so.start();
+  }catch(e){say(e.message,"err")}
+  finally{btn.disabled=false}
+}
+function encodeWav(b){
+  const c=b.getChannelData(0),n=c.length,ab=new ArrayBuffer(44+n*2),v=new DataView(ab);
+  const w=(o,t)=>[...t].forEach((ch,i)=>v.setUint8(o+i,ch.charCodeAt(0)));
+  w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,b.sampleRate,true);v.setUint32(28,b.sampleRate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){const x=Math.max(-1,Math.min(1,c[i]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)}
+  return new Blob([ab],{type:"audio/wav"});
+}
+async function makeDub(){
+  if(!$("key").value.trim())return say("Nhập Gemini API key trước.","err");
+  da.src=SILENT;da.play().catch(()=>{});
+  const btn=$("dub");btn.disabled=true;
+  try{
+    const bufs=new Array(segs.length);let idx=0,done=0;
+    const worker=async()=>{
+      while(idx<segs.length){
+        const i=idx++,s=segs[i];
+        try{bufs[i]=await tts(s.t,voiceOf[s.sp])}catch(e){idx=segs.length;throw e}
+        say(`Đang tạo giọng lồng tiếng... ${++done}/${segs.length}`);
+      }
+    };
+    await Promise.all([worker(),worker()]);
+    say("Đang trộn âm thanh...");
+    const vd=VID.duration,dur=Math.max(isFinite(vd)?vd:0,segs[segs.length-1].b+1),sr=24000;
+    const off=new OfflineAudioContext(1,Math.ceil(dur*sr),sr),vol=+$("bg").value;
+    let bgFail=false;
+    if(vol>0&&curFile){
+      try{
+        const ob=await getAC().decodeAudioData(await curFile.arrayBuffer());
+        const g=off.createGain();g.gain.value=vol;const so=off.createBufferSource();so.buffer=ob;so.connect(g);g.connect(off.destination);so.start(0);
+      }catch(e){bgFail=true}
+    }
+    segs.forEach((s,i)=>{
+      const b=bufs[i],slot=Math.max(1,s.b-s.a),rate=Math.min(1.45,Math.max(1,b.duration/slot));
+      const so=off.createBufferSource();so.buffer=b;so.playbackRate.value=rate;so.connect(off.destination);so.start(s.a);
+    });
+    dubBuf=await off.startRendering();
+    if(dubUrl)URL.revokeObjectURL(dubUrl);
+    dubUrl=URL.createObjectURL(encodeWav(dubBuf));da.src=dubUrl;
+    if(!$("aud").querySelector('option[value=dub]')){const o=document.createElement("option");o.value="dub";o.textContent="Giọng lồng tiếng";$("aud").append(o)}
+    $("aud").value="dub";$("dubDone").hidden=false;$("useDub").checked=true;applyDub();
+    say(bgFail?"Đã tạo lồng tiếng (không trộn được âm thanh gốc của video này).":"Đã tạo lồng tiếng. Bấm phát video để nghe.","ok");
+  }catch(e){say(e.message,"err")}
+  finally{btn.disabled=false}
+}
+const dubOn=()=>!!dubBuf&&$("useDub").checked&&!$("wrap").hidden;
+function applyDub(){
+  const on=dubOn();VID.muted=on;
+  if(!on)da.pause();else if(!VID.paused){da.currentTime=VID.currentTime;da.play().catch(()=>{})}
+}
+VID.addEventListener("play",()=>{if(dubOn()){da.currentTime=VID.currentTime;da.play().catch(()=>{})}});
+VID.addEventListener("pause",()=>da.pause());
+VID.addEventListener("seeked",()=>{if(dubOn())da.currentTime=VID.currentTime});
+VID.addEventListener("timeupdate",()=>{if(dubOn()&&!VID.paused&&Math.abs(da.currentTime-VID.currentTime)>.35)da.currentTime=VID.currentTime});
+$("useDub").onchange=applyDub;
+$("dub").onclick=makeDub;
+$("dlWav").onclick=()=>{if(dubBuf)save("long-tieng.wav",encodeWav(dubBuf),"audio/wav")};
 $("exp").onclick=exportVideo;
 $("run").onclick=translate;
 </script>
