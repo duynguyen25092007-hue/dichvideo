@@ -18,9 +18,9 @@ section{background:var(--card);border:1px solid var(--line);border-radius:12px;p
 label{display:block;font-weight:500;margin:0 0 6px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 @media(max-width:600px){.row{grid-template-columns:1fr}}
-input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
 input[type=checkbox]{width:auto;margin-right:8px}
-input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .field{margin-bottom:14px}.hint{font-size:.85rem;color:var(--mute);margin-top:4px}
 .tabs{display:flex;gap:8px;margin-bottom:12px}
 .tabs button{flex:1;padding:9px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
@@ -39,6 +39,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 .o{color:var(--mute);font-size:.9rem}
 .badge{display:inline-block;font-size:.72rem;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mute);margin-right:6px;vertical-align:1px}
 .vrow{display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:12px}.vrow .n{grid-column:1/-1;font-weight:500}
+.seg textarea{overflow:hidden;resize:none;line-height:1.45}.etop{display:flex;gap:8px;margin-bottom:6px}.etop select{flex:1}.small{padding:4px 12px;font-size:.85rem}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 10px}
 [hidden]{display:none!important}
 </style>
@@ -102,6 +103,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
       <div class="field"><label for="ttsModel">Model giọng đọc</label><input id="ttsModel" value="gemini-3.8-flash-tts"></div>
       <div class="field"><label for="bg">Âm thanh gốc</label><select id="bg"><option value="0">Tắt hẳn</option><option value="0.15" selected>Nhỏ</option><option value="0.35">Vừa</option></select></div>
     </div>
+    <div class="hint" id="dubStale" hidden style="color:var(--err);margin-bottom:8px">Bạn đã sửa bản dịch. Bấm Tạo lồng tiếng lại để cập nhật giọng.</div>
     <button class="go" id="dub">Tạo lồng tiếng</button>
     <div class="hint">Mỗi câu thoại gọi API đọc một lần, gói miễn phí có giới hạn tốc độ nên video dài sẽ chậm. Câu nào đã đọc được lưu lại, bấm tạo lại không đọc lại từ đầu.</div>
     <div id="dubDone" hidden style="margin-top:10px">
@@ -110,6 +112,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
       <div class="hint">Muốn xuất video có tiếng lồng, chọn Âm thanh = Giọng lồng tiếng ở phần xuất video.</div>
     </div>
   </div>
+  <div class="hint" style="margin-bottom:6px">Bấm vào ô chữ để sửa bản dịch. Phụ đề, file .srt và lồng tiếng sẽ dùng bản bạn sửa.</div>
   <div id="list"></div>
 </section>
 </main>
@@ -260,19 +263,36 @@ function render(f){
     };
     v.src=URL.createObjectURL(f);
   }else{v.removeAttribute("src")}
+  renderList();
+  buildVoices();
+}
+
+function stale(){if(dubBuf)$("dubStale").hidden=false}
+function renderList(){
   const L=$("list");L.textContent="";
+  const names=[...new Set(segs.map(s=>s.sp))];
   segs.forEach(s=>{
     const d=document.createElement("div");d.className="seg";
     const b=document.createElement("button");b.className="t";b.textContent=mmss(s.a);
-    b.onclick=()=>{if(f){v.currentTime=s.a;v.play()}};
+    b.onclick=()=>{if(curFile){const v=$("vid");v.currentTime=s.a;v.play()}};
     const w=document.createElement("div");
-    const t=document.createElement("div");
-    const bd=document.createElement("span");bd.className="badge";bd.textContent=s.k==="text"?"Chữ trên video":(s.sp||"Lời thoại");
-    t.append(bd,document.createTextNode(s.t));
+    const top=document.createElement("div");top.className="etop";
+    if(names.length>1){
+      const sel=document.createElement("select");sel.setAttribute("aria-label","Nhân vật");
+      names.forEach(n=>{const o=document.createElement("option");o.value=o.textContent=n;sel.append(o)});
+      sel.value=s.sp;sel.onchange=()=>{s.sp=sel.value;s.c=null;stale()};
+      top.append(sel);
+    }
+    const sp=document.createElement("span");sp.style.flex="1";if(names.length<=1)top.append(sp);
+    const del=document.createElement("button");del.className="ghost small";del.textContent="Xoá câu";
+    del.onclick=()=>{segs.splice(segs.indexOf(s),1);renderList();stale()};
+    top.append(del);
+    const ta=document.createElement("textarea");ta.value=s.t;ta.rows=2;ta.setAttribute("aria-label","Bản dịch");
+    const fit=()=>{ta.style.height="auto";ta.style.height=ta.scrollHeight+"px"};
+    ta.oninput=()=>{s.t=ta.value;s.c=null;fit();stale()};
     const o=document.createElement("div");o.className="o";o.textContent=s.o;
-    w.append(t,o);d.append(b,w);L.append(d);
+    w.append(top,ta,o);d.append(b,w);L.append(d);fit();
   });
-  buildVoices();
 }
 
 /* ---------- xuất video đã dịch ---------- */
@@ -345,7 +365,7 @@ const getAC=()=>AC||(AC=new (window.AudioContext||window.webkitAudioContext)());
 
 function buildVoices(){
   const box=$("voices");box.textContent="";voiceOf={};dubBuf=null;
-  $("dubDone").hidden=true;
+  $("dubDone").hidden=true;$("dubStale").hidden=true;
   const ao=$("aud").querySelector('option[value=dub]');if(ao){if($("aud").value==="dub")$("aud").value="keep";ao.remove()}
   da.pause();VID.muted=false;
   const sps=[...new Set(segs.map(s=>s.sp))],used={f:0,m:0};
@@ -440,7 +460,7 @@ async function makeDub(){
     if(dubUrl)URL.revokeObjectURL(dubUrl);
     dubUrl=URL.createObjectURL(encodeWav(dubBuf));da.src=dubUrl;
     if(!$("aud").querySelector('option[value=dub]')){const o=document.createElement("option");o.value="dub";o.textContent="Giọng lồng tiếng";$("aud").append(o)}
-    $("aud").value="dub";$("dubDone").hidden=false;$("useDub").checked=true;applyDub();
+    $("aud").value="dub";$("dubDone").hidden=false;$("dubStale").hidden=true;$("useDub").checked=true;applyDub();
     say(bgFail?"Đã tạo lồng tiếng (không trộn được âm thanh gốc của video này).":"Đã tạo lồng tiếng. Bấm phát video để nghe.","ok");
   }catch(e){say(e.message,"err")}
   finally{btn.disabled=false}
